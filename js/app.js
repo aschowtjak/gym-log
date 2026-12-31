@@ -113,8 +113,15 @@ async function init() {
   const myPlans = plansOfProfile(S.profile);
   if (myPlans.length) S.day = myPlans[0].id;
 
+  let rescueErr = false;
+  try { await rescueDrafts(); } catch (e) { rescueErr = true; }
+
   bindEvents();
   render();
+  if (rescueErr) saveFailed();
+
+  /* Dauerhaften Speicher anfordern, damit der Browser die Daten bei Platzmangel nicht löscht. */
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -315,11 +322,9 @@ async function ensureMigration() {
    Installationen bleiben über "Demodaten löschen" im Menü weiterhin entfernbar. */
 async function ensureDemo() {}
 
-let _draftT;
-function saveDraft() {
-  clearTimeout(_draftT);
-  _draftT = setTimeout(() => DB.put('meta', { key: 'draft', value: S.draft }), 300);
-}
+/* Sofort statt verzögert: wird die App direkt nach der Eingabe beendet, darf der Draft nicht
+   älter sein als die automatisch gespeicherte Einheit. */
+function saveDraft() { DB.put('meta', { key: 'draft', value: S.draft }).catch(saveFailed); }
 
 /* ---------------- Auswertung ---------------- */
 function entryIn(w, exId) { return (w.entries || []).find((e) => e.exerciseId === exId) || null; }
@@ -378,9 +383,42 @@ function render() {
   else profBadge.classList.add('hidden');
 
   $('#app').innerHTML = v === 'planEdit' ? viewPlanEdit() : v === 'history' ? viewHistory() : viewMain();
+  if (v === 'main') updateSaveState();
 }
 
 /* ---------------- Hauptseite ---------------- */
+function metaText(planWorkouts, date) {
+  const saved = planWorkouts.some((w) => w.date === date);
+  let state;
+  if (saved) state = 'gespeichert';
+  else if (date !== todayISO()) state = 'neue Einheit, noch nicht gespeichert';
+  else {
+    const prevW = planWorkouts.find((w) => w.date < date);
+    state = prevW ? 'zuletzt ' + fmtShort(prevW.date) : 'noch nie trainiert';
+  }
+  return fmtFullDate(date) + ' · ' + state;
+}
+
+function histOptions(planWorkouts, date) {
+  return '<option value="">Frühere Einheit…</option>' +
+    planWorkouts.map((w) => '<option value="' + w.date + '"' + (w.date === date ? ' selected' : '') + '>' +
+      esc(fmtShort(w.date) + (w.demo ? ' · Demo' : '')) + '</option>').join('');
+}
+
+/* Speicherstatus der angezeigten Einheit (Knopf, Statuszeile, Datumsliste). */
+function updateSaveState() {
+  const d = S.draft[S.day];
+  if (S.view !== 'main' || !d) return;
+  const planWorkouts = S.workouts.filter((w) => w.planId === S.day);
+  const saved = planWorkouts.some((w) => w.date === d._date);
+  const btn = $('#savebar .btn');
+  btn.textContent = saved ? '✓ Automatisch gespeichert' : 'Einheit speichern';
+  btn.classList.toggle('saved', saved);
+  const meta = $('#dayMeta'), hist = $('.hist-pick');
+  if (meta) meta.textContent = metaText(planWorkouts, d._date);
+  if (hist) hist.innerHTML = histOptions(planWorkouts, d._date);
+}
+
 function viewMain() {
   const myPlans = plansOfProfile(S.profile);
   if (!myPlans.length) return '<div class="empty">Noch kein Plan in diesem Profil angelegt.</div>';
@@ -393,26 +431,14 @@ function viewMain() {
   const today = todayISO();
   const curDate = curDateFor(plan.id);
   const planWorkouts = S.workouts.filter((w) => w.planId === plan.id); // schon neueste zuerst
-  const existingW = planWorkouts.find((w) => w.date === curDate);
-
-  let meta = fmtFullDate(curDate);
-  if (curDate === today) {
-    const prevW = planWorkouts.find((w) => w.date < curDate);
-    meta += existingW ? ' · heute bereits gespeichert (erneutes Speichern überschreibt)'
-      : prevW ? ' · zuletzt ' + fmtShort(prevW.date) : ' · noch nie trainiert';
-  } else {
-    meta += existingW ? ' · wird bearbeitet (Speichern überschreibt)' : ' · neue Einheit, noch nicht gespeichert';
-  }
 
   h += '<div class="daymeta"><div class="daymeta-row">' +
     (hasPhases(S.profile) ? '<button type="button" class="phase-chip" data-action="phase-pick">Phase ' + curPhase() +
       '<svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button>' : '') +
     '<input type="date" class="date-in" data-in="cur-date" data-plan="' + plan.id + '" value="' + curDate + '" max="' + today + '">' +
     '<select class="hist-pick" data-in="hist-pick" data-plan="' + plan.id + '">' +
-    '<option value="">Frühere Einheit…</option>' +
-    planWorkouts.map((w) => '<option value="' + w.date + '"' + (w.date === curDate ? ' selected' : '') + '>' +
-      esc(fmtShort(w.date) + (w.demo ? ' · Demo' : '')) + '</option>').join('') +
-    '</select></div><div class="daymeta-txt">' + esc(meta) +
+    histOptions(planWorkouts, curDate) +
+    '</select></div><div class="daymeta-txt"><span id="dayMeta">' + esc(metaText(planWorkouts, curDate)) + '</span>' +
     (curDate !== today ? '<button type="button" class="lnk" data-action="today" data-id="' + plan.id + '">heute</button>' : '') +
     '</div></div>';
 
@@ -549,48 +575,101 @@ function chartCard(chartPts, tablePts, unit, opts) {
 
 
 /* ---------------- Einheit speichern ---------------- */
-/* Speichert alle Übungen mit einem Gewicht (auch unverändert übernommene) oder
-   abgehaktem "geschafft", für das aktuell gewählte Datum (Default heute, editierbar
-   für rückwirkendes Bearbeiten, siehe curDateFor()). Ein zweites Speichern desselben
-   Datums überschreibt den vorhandenen Eintrag, statt einen zweiten anzulegen. Der
-   Draft bleibt danach erhalten (Haken bleiben angehakt) – ein Reset passiert erst,
-   wenn ein anderes Datum gewählt wird (siehe ensureDraft()). */
-async function saveWorkout() {
-  const plan = S.plans.find((p) => p.id === S.day);
-  if (!plan) return;
-  const date = curDateFor(plan.id);
-  const draft = S.draft[plan.id] || {};
+/* Schreibt den Draft eines Plans als Einheit für sein Datum (`draft._date`): alle Übungen
+   mit einem Gewicht (auch unverändert übernommene) oder abgehaktem "geschafft". Pro Plan
+   und Datum gibt es genau eine Einheit, erneutes Speichern überschreibt sie. Einträge zu
+   Übungen, die nicht mehr im Plan stehen, bleiben erhalten. Wird alles geleert,
+   verschwindet auch die Einheit. S.workouts wird vor dem ersten await aktualisiert, damit
+   schnell aufeinanderfolgende Änderungen nie zwei Einheiten anlegen. */
+async function persistDraft(planId) {
+  const plan = S.plans.find((p) => p.id === planId);
+  const draft = S.draft[planId];
+  if (!plan || !draft) return null;
+  const date = draft._date;
+  const existing = S.workouts.find((w) => w.planId === planId && w.date === date);
   const entries = [];
-  let trackedCount = 0;
+  let missing = 0;
   plan.items.forEach((it) => {
     const d = draft[it.exerciseId];
     if (!d) return;
-    trackedCount++;
     const weight = num(d.weight);
-    if (!(weight > 0) && !d.done) return;
+    if (!(weight > 0) && !d.done) { missing++; return; }
     entries.push({ exerciseId: it.exerciseId, block: it.block || '', weight, done: !!d.done });
   });
-  if (!entries.length) { toast('Nichts einzutragen – erst ein Gewicht eintragen'); return; }
-  const missing = trackedCount - entries.length;
+  if (existing) {
+    (existing.entries || []).forEach((e) => {
+      if (!plan.items.some((it) => it.exerciseId === e.exerciseId)) entries.push(e);
+    });
+  }
+  if (!entries.length) {
+    if (existing) {
+      S.workouts = S.workouts.filter((w) => w.id !== existing.id);
+      await DB.del('workouts', existing.id);
+    }
+    return null;
+  }
 
-  const existing = S.workouts.find((w) => w.planId === plan.id && w.date === date);
   const w = {
     id: existing ? existing.id : uid(),
     date, startedAt: existing ? existing.startedAt : Date.now(), finishedAt: Date.now(),
-    planId: plan.id, planName: planLabel(plan), entries,
+    planId, planName: planLabel(plan), entries,
   };
-  if (hasPhases(plan.profileId)) w.phase = curPhase();
+  /* Beim Nachbearbeiten bleibt die damalige Phase stehen. */
+  if (existing && existing.phase && date !== todayISO()) w.phase = existing.phase;
+  else if (hasPhases(plan.profileId)) w.phase = profileOf(plan.profileId).phase === 2 ? 2 : 1;
+  S.workouts = [w, ...S.workouts.filter((x) => x.id !== w.id)].sort(byDateDesc);
   await DB.put('workouts', w);
-  S.workouts = existing ? S.workouts.map((x) => (x.id === w.id ? w : x)) : [w, ...S.workouts];
-  S.workouts.sort(byDateDesc);
+  return { existing, date, missing };
+}
+
+/* Automatisches Speichern bei jeder Änderung. Kein render(), sonst verlöre das Eingabefeld
+   den Fokus -- nur Statuszeile, Datumsliste und Knopf werden nachgezogen. */
+async function autosave(planId) {
+  try {
+    saveDraft();
+    await persistDraft(planId);
+    updateSaveState();
+  } catch (e) { saveFailed(); }
+}
+function saveFailed() { toast('Speichern fehlgeschlagen – bitte App neu öffnen und prüfen', 6000); }
+
+/* Knopf "Einheit speichern": nur noch nötig, um eine Einheit ganz ohne Änderung
+   (alles wie letztes Mal) festzuhalten. */
+async function saveWorkout() {
+  const plan = S.plans.find((p) => p.id === S.day);
+  if (!plan) return;
+  let r;
+  try { r = await persistDraft(plan.id); } catch (e) { saveFailed(); return; }
+  if (!r) { updateSaveState(); toast('Nichts einzutragen – erst ein Gewicht eintragen'); return; }
   saveDraft();
   S.openKey = null;
   render();
-  const today = todayISO();
-  const label = date === today
-    ? (existing ? 'Heutige Einheit aktualisiert' : 'Einheit gespeichert')
-    : (existing ? 'Einheit vom ' + fmtShort(date) + ' aktualisiert' : 'Einheit für ' + fmtShort(date) + ' gespeichert');
-  toast(label + (missing ? ' · ' + missing + ' Übung' + (missing > 1 ? 'en' : '') + ' ohne Gewicht nicht gespeichert' : ''), 3200);
+  const label = r.date === todayISO() ? 'Einheit gespeichert' : 'Einheit vom ' + fmtShort(r.date) + ' gespeichert';
+  toast(label + (r.missing ? ' · ' + r.missing + ' Übung' + (r.missing > 1 ? 'en' : '') + ' ohne Gewicht nicht gespeichert' : ''), 3200);
+}
+
+/* Einmalig nach dem Update auf automatisches Speichern: Eingaben, die nur im Draft liegen
+   (früher vergessen zu speichern), unter ihrem damaligen Datum als Einheit übernehmen.
+   Reine Vorbelegungen vom letzten Mal zählen nicht als Eingabe. */
+async function rescueDrafts() {
+  if (await DB.get('meta', 'draftRescue')) return;
+  const dates = [];
+  for (const plan of S.plans) {
+    const d = S.draft[plan.id];
+    if (!d || !d._date) continue;
+    const w = S.workouts.find((x) => x.planId === plan.id && x.date === d._date);
+    const typed = plan.items.some((it) => {
+      const cur = d[it.exerciseId];
+      if (!cur) return false;
+      const saved = w && entryIn(w, it.exerciseId);
+      const base = saved || lastLog(it.exerciseId, plan.id, d._date);
+      const kg = num(cur.weight);
+      return !!cur.done !== !!(saved && saved.done) || (kg > 0 && kg !== (base ? num(base.weight) : 0));
+    });
+    if (typed && await persistDraft(plan.id)) dates.push(fmtShort(d._date));
+  }
+  await DB.put('meta', { key: 'draftRescue', value: true });
+  if (dates.length) toast('Nicht gespeicherte Einheit übernommen: ' + dates.join(', '), 6000);
 }
 
 /* ---------------- Menü ---------------- */
@@ -720,8 +799,11 @@ function openWorkoutDetail(id) {
 
 async function deleteWorkout(id) {
   if (!confirm('Diese Einheit endgültig löschen?')) return;
+  const w = S.workouts.find((x) => x.id === id);
   await DB.del('workouts', id);
-  S.workouts = S.workouts.filter((w) => w.id !== id);
+  S.workouts = S.workouts.filter((x) => x.id !== id);
+  /* Draft derselben Einheit verwerfen, sonst legt die nächste Änderung sie wieder an. */
+  if (w && S.draft[w.planId] && S.draft[w.planId]._date === w.date) { delete S.draft[w.planId]; saveDraft(); }
   closeModal(); render();
 }
 
@@ -955,6 +1037,12 @@ function bindEvents() {
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onChange);
+  /* Am Handy bleibt die App oft über Tage im Speicher. Beim Zurückkehren an einem neuen Tag neu
+     aufbauen, sonst landen heutige Eingaben in der Einheit vom letzten Mal. */
+  document.addEventListener('visibilitychange', () => {
+    const d = S.draft[S.day];
+    if (!document.hidden && S.view === 'main' && d && d._date !== curDateFor(S.day)) render();
+  });
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 }
 
@@ -1010,7 +1098,7 @@ function onInput(ev) {
   const el = ev.target, k = el.dataset.in;
   if (k === 'weight') {
     const pid = el.dataset.plan, id = el.dataset.id;
-    if (S.draft[pid] && S.draft[pid][id]) { S.draft[pid][id].weight = el.value; saveDraft(); }
+    if (S.draft[pid] && S.draft[pid][id]) { S.draft[pid][id].weight = el.value; autosave(pid); }
     return;
   }
   if (!S.editPlan) return;
@@ -1027,7 +1115,7 @@ function onChange(ev) {
   const el = ev.target;
   if (el.dataset.in === 'done') {
     const pid = el.dataset.plan, id = el.dataset.id;
-    if (S.draft[pid] && S.draft[pid][id]) { S.draft[pid][id].done = el.checked; saveDraft(); }
+    if (S.draft[pid] && S.draft[pid][id]) { S.draft[pid][id].done = el.checked; autosave(pid); }
   } else if (el.dataset.in === 'cur-date' || el.dataset.in === 'hist-pick') {
     const pid = el.dataset.plan;
     if (!el.value) return;

@@ -27,7 +27,7 @@ Schrittweite vor.
   Verlassen der Hauptseite wieder auf heute) plus ein Dropdown mit vergangenen
   Einheiten dieses Plans — beides setzt dasselbe Datum. Ist ein anderes Datum als heute
   gewählt, zeigt die Seite genau diese Einheit zum **rückwirkenden Bearbeiten**: Felder
-  füllen sich mit den damals gespeicherten Werten, „Einheit speichern" überschreibt sie.
+  füllen sich mit den damals gespeicherten Werten, jede Änderung wird sofort übernommen.
   Ein „heute"-Link führt zurück.
 - **Phase 1 / Phase 2** (Sarah und Alex, je Profil getrennt): Links neben dem Datum zeigt ein Chip die aktive
   Phase, Tippen öffnet die Auswahl. Die Übungen bleiben gleich, nur Sätze,
@@ -47,9 +47,11 @@ Schrittweite vor.
   blass darunter. Übungen ohne Gewicht (z. B. Einbeinstand) zeigen nur die Tipps.
   Die Kurve ist nach **Trainingsindex** gezeichnet, nicht nach Kalenderdatum — ein
   ausgelassenes oder zusätzliches Training verzerrt den Verlauf dadurch nicht.
-- Unten ein Knopf **„Einheit speichern"** — übernimmt alle angezeigten Gewichte für das
-  gewählte Datum, auch unveränderte. Ein zweites Speichern desselben Datums überschreibt
-  den vorhandenen Eintrag, statt einen zweiten anzulegen; die Haken bleiben dabei
+- **Automatisches Speichern:** Jede Änderung an Gewicht oder Haken speichert die Einheit für
+  das gewählte Datum sofort, samt aller angezeigten (auch unveränderten) Gewichte. Unten
+  steht dann „✓ Automatisch gespeichert". Bloßes Öffnen der App legt keine Einheit an; war
+  alles wie letztes Mal, hält der Knopf **„Einheit speichern"** die Einheit fest. Pro Plan
+  und Datum gibt es genau einen Eintrag; die Haken bleiben nach dem Speichern
   angehakt (kein Reset). Zurückgesetzt wird ein Haken erst, wenn ein anderes, noch nicht
   gespeichertes Datum gewählt wird.
 - Menü oben rechts: **Fortschritt & Verlauf** (Pläne oben, darunter je Übung eine

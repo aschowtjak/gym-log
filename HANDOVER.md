@@ -779,3 +779,19 @@ Umgesetzt (beides per Rückfrage bestätigt):
 - Getestet (412×915): alter Stand mit Alex-Einheiten → Migration: gleiche planIds, alle
   Gewichte der verbliebenen Übungen als „letztes Mal“ vorhanden, keine doppelten
   Übungsnamen; Sarahs Hyperextensions mit Gewichtsfeld; Badge „A“/„S“; keine Konsolenfehler.
+
+## 12. Achte Runde (31.12.): Automatisches Speichern
+
+- **Anlass:** Bei Sarah fehlten alle Einheiten. Wahrscheinliche Ursache: Eingaben lagen nur im
+  Draft, der Knopf „Einheit speichern“ wurde nicht gedrückt, am nächsten Tag baute
+  `ensureDraft()` den Draft neu auf und verwarf sie.
+- **`persistDraft(planId)`** schreibt den Draft als Einheit für `draft._date` (nicht „heute“).
+  `autosave()` ruft es bei jeder Gewichts-/Haken-Änderung auf, ohne `render()` (Fokus);
+  `updateSaveState()` zieht Knopf, Statuszeile und Datumsliste nach.
+- Einträge zu Übungen, die nicht mehr im Plan sind, und die Phase vergangener Einheiten
+  bleiben beim Nachbearbeiten erhalten. Alles geleert → Einheit wird entfernt.
+- **`rescueDrafts()`** übernimmt einmalig (`meta.draftRescue`) alte, nie gespeicherte Drafts.
+- `visibilitychange`: kommt die App an einem neuen Tag aus dem Hintergrund, wird neu gerendert.
+- `saveDraft()` ohne Verzögerung, `DB.run` löst erst bei `tx.oncomplete` auf,
+  `navigator.storage.persist()` beim Start. `sw.js` → `gymlog-v15`, Precache mit
+  `cache: 'reload'` (umgeht den HTTP-Cache von GitHub Pages).
