@@ -23,8 +23,9 @@ const DB = (function () {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(store, mode);
       const req = fn(tx.objectStore(store));
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      /* Erst wenn die Transaktion abgeschlossen ist, sind die Daten wirklich geschrieben. */
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = tx.onabort = () => reject(tx.error || req.error);
     });
   }
 

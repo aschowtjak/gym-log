@@ -218,6 +218,7 @@ svg.chart{width:100%;height:auto;display:block}
   background:rgba(15,17,21,.96);backdrop-filter:blur(12px);border-top:1px solid var(--line);
   padding:10px 12px calc(10px + var(--safe-b))}
 #savebar .btn{max-width:760px;margin:0 auto;display:flex}
+#savebar .btn.saved{background:transparent;color:var(--acc);border-color:var(--line)}
 
 /* ---------- modal ---------- */
 #modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6);
